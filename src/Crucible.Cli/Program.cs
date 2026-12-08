@@ -94,8 +94,9 @@ public static class Program
 
         var chaos = opts.GetString("chaos", "mild").ToLowerInvariant() switch
         {
+            "mild" => ChaosProfile.Mild,
             "adversarial" => ChaosProfile.Adversarial,
-            _ => ChaosProfile.Mild
+            _ => throw new ArgumentException("--chaos must be mild or adversarial")
         };
 
         var options = new WorkloadOptions { NodeCount = nodes };
@@ -158,7 +159,8 @@ public static class Program
         {
             "dfs" => new DfsExplorer(explorerOpts).Explore(workload, seed, builder, workloadOptions, entry.Workload.GlobalInvariants),
             "random" => new RandomExplorer(explorerOpts).Run(workload, seed, schedules, builder, workloadOptions, entry.Workload.GlobalInvariants),
-            _ => new PctExplorer(explorerOpts).RunMany(workload, seed, schedules, builder, workloadOptions, entry.Workload.GlobalInvariants)
+            "pct" => new PctExplorer(explorerOpts).RunMany(workload, seed, schedules, builder, workloadOptions, entry.Workload.GlobalInvariants),
+            _ => throw new ArgumentException("--mode or --strategy must be dfs, pct, or random")
         };
 
         foreach (var r in results)
