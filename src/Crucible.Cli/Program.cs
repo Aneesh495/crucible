@@ -242,15 +242,18 @@ public static class Program
             _values.TryGetValue(key, out var v) ? v : throw new ArgumentException($"Missing --{key}");
         public string GetString(string key, string def) =>
             _values.TryGetValue(key, out var v) ? v : def;
-        public int GetInt(string key, int def) =>
-            _values.TryGetValue(key, out var v) && int.TryParse(v, out var n) ? n : def;
+        public int GetInt(string key, int def)
+        {
+            if (!_values.TryGetValue(key, out var value))
+                return def;
+            if (!int.TryParse(value, out var parsed))
+                throw new ArgumentException($"--{key} must be an integer");
+            return parsed;
+        }
         public int GetSteps(int def)
         {
-            if (_values.TryGetValue("max-steps", out var ms) && int.TryParse(ms, out var n1))
-                return n1;
-            if (_values.TryGetValue("steps", out var s) && int.TryParse(s, out var n2))
-                return n2;
-            return def;
+            var steps = GetInt("steps", def);
+            return GetInt("max-steps", steps);
         }
         public bool GetBool(string key, bool def = false) =>
             _values.TryGetValue(key, out var v)
