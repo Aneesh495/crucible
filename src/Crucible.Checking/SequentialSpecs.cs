@@ -108,7 +108,7 @@ public sealed class QueueSpec : ISequentialSpec<List<int>>
             case "enqueue":
                 int v;
                 if (invocation.Argument is int i) v = i;
-                else if (invocation.Argument is long l) v = (int)l;
+                else if (invocation.Argument is long l && l >= int.MinValue && l <= int.MaxValue) v = (int)l;
                 else return false;
                 next.Add(v);
                 result = true;
