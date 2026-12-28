@@ -38,6 +38,10 @@ public sealed class ExecutionHistory
         {
             var inv = _invocations.FirstOrDefault(i => i.Id == id)
                       ?? throw new InvalidOperationException($"Unknown invocation {id}.");
+            if (inv.HasResult)
+                throw new InvalidOperationException($"Invocation {id} already completed.");
+            if (returnTime < inv.CallTime)
+                throw new InvalidOperationException($"Invocation {id} returned before its call.");
             inv.Result = result;
             inv.ReturnTime = returnTime;
             inv.HasResult = true;

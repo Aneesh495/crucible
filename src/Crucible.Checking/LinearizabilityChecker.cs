@@ -15,10 +15,12 @@ public sealed class LinearizabilityChecker<TState>
 
     public LinearizabilityResult Check(HistorySnapshot history)
     {
+        var invocations = history.Invocations.ToArray();
+        if (invocations.Select(i => i.Id).Distinct().Count() != invocations.Length
+            || invocations.Any(i => i.HasResult != i.ReturnTime.HasValue
+                || (i.ReturnTime is SimTime returned && returned < i.CallTime)))
+            return LinearizabilityResult.Fail(_spec.Name, "Malformed history identity or timing.");
         var completed = history.Completed.OrderBy(i => i.Id).ToArray();
-        if (completed.Length == 0)
-            return LinearizabilityResult.Ok(_spec.Name);
-
         var pending = history.Pending.ToArray();
         if (pending.Length > 0)
         {
@@ -27,9 +29,9 @@ public sealed class LinearizabilityChecker<TState>
                 $"{pending.Length} invocation(s) still pending.");
         }
 
+        if (completed.Length == 0)
+            return LinearizabilityResult.Ok(_spec.Name);
         var n = completed.Length;
-        var order = new int[n];
-        for (var i = 0; i < n; i++) order[i] = i;
 
         // Build precedence constraints: i must come before j if completed[i] returns before completed[j] starts.
         var mustPrecede = new List<(int before, int after)>();
@@ -55,16 +57,14 @@ public sealed class LinearizabilityChecker<TState>
     {
         if (actual is null && expected is null) return true;
         if (actual is null || expected is null) return false;
-        if (actual is IConvertible && expected is IConvertible &&
-            actual.GetType() != typeof(string) && expected.GetType() != typeof(string) &&
-            actual.GetType() != typeof(bool) && expected.GetType() != typeof(bool))
-        {
-            try
-            {
-                return Convert.ToInt64(actual) == Convert.ToInt64(expected);
-            }
-            catch { }
-        }
+        // Cross-width integral results are compatible only at the exact
+        // mathematical value, including the whole unsigned 64-bit range.
+        // Floating, decimal, enum and boolean values retain ordinary typed
+        // equality; Convert.ToInt64 would silently round fractional values.
+        static bool Integral(object value) => value is sbyte or byte or short or ushort
+            or int or uint or long or ulong;
+        if (Integral(actual) && Integral(expected))
+            return Convert.ToDecimal(actual) == Convert.ToDecimal(expected);
         return actual.Equals(expected);
     }
 
