@@ -105,14 +105,24 @@ public class CheckingTests
     public void Invalid_detached_history_cannot_be_certified()
     {
         var checker = new LinearizabilityChecker<int?>(new RegisterSpec());
-        var malformed = new HistoryInvocation {
-            Id = 1, Method = "read", CallTime = SimTime.FromMilliseconds(5),
-            ReturnTime = SimTime.Zero, HasResult = true, Result = null
+        var malformed = new HistoryInvocation
+        {
+            Id = 1,
+            Method = "read",
+            CallTime = SimTime.FromMilliseconds(5),
+            ReturnTime = SimTime.Zero,
+            HasResult = true,
+            Result = null
         };
         Assert.False(checker.Check(new HistorySnapshot(new[] { malformed })).IsLinearizable);
-        var valid = new HistoryInvocation {
-            Id = 1, Method = "read", CallTime = SimTime.Zero,
-            ReturnTime = SimTime.Zero, HasResult = true, Result = null
+        var valid = new HistoryInvocation
+        {
+            Id = 1,
+            Method = "read",
+            CallTime = SimTime.Zero,
+            ReturnTime = SimTime.Zero,
+            HasResult = true,
+            Result = null
         };
         Assert.False(checker.Check(new HistorySnapshot(new[] { valid, valid })).IsLinearizable);
     }
@@ -133,11 +143,15 @@ public class CheckingTests
     public void Queue_rejects_out_of_range_integer_argument()
     {
         var spec = new QueueSpec();
-        Assert.False(spec.TryApply(new List<int>(), new HistoryInvocation {
-            Method = "enqueue", Argument = (long)int.MaxValue + 1
+        Assert.False(spec.TryApply(new List<int>(), new HistoryInvocation
+        {
+            Method = "enqueue",
+            Argument = (long)int.MaxValue + 1
         }, out _, out _));
-        Assert.True(spec.TryApply(new List<int>(), new HistoryInvocation {
-            Method = "enqueue", Argument = (long)int.MaxValue
+        Assert.True(spec.TryApply(new List<int>(), new HistoryInvocation
+        {
+            Method = "enqueue",
+            Argument = (long)int.MaxValue
         }, out var next, out _));
         Assert.Equal(int.MaxValue, Assert.Single(next));
     }
