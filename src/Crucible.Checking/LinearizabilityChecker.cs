@@ -13,28 +13,33 @@ public sealed class LinearizabilityChecker<TState>
 
     public LinearizabilityChecker(ISequentialSpec<TState> spec) => _spec = spec;
 
-    public LinearizabilityResult Check(HistorySnapshot history)
+    public LinearizabilityResult Check(HistorySnapshot history) => CheckWithWork(history).Result;
+
+    /// <summary>Exact checker receipt with structural precedence work, not a timing estimate.</summary>
+    public (LinearizabilityResult Result, long CandidateChecks, long EdgeUpdates) CheckWithWork(HistorySnapshot history)
     {
         var invocations = history.Invocations.ToArray();
         if (invocations.Select(i => i.Id).Distinct().Count() != invocations.Length
             || invocations.Any(i => i.HasResult != i.ReturnTime.HasValue
                 || (i.ReturnTime is SimTime returned && returned < i.CallTime)))
-            return LinearizabilityResult.Fail(_spec.Name, "Malformed history identity or timing.");
+            return (LinearizabilityResult.Fail(_spec.Name, "Malformed history identity or timing."), 0, 0);
         var completed = history.Completed.OrderBy(i => i.Id).ToArray();
         var pending = history.Pending.ToArray();
         if (pending.Length > 0)
         {
-            return LinearizabilityResult.Fail(
+            return (LinearizabilityResult.Fail(
                 _spec.Name,
-                $"{pending.Length} invocation(s) still pending.");
+                $"{pending.Length} invocation(s) still pending."), 0, 0);
         }
 
         if (completed.Length == 0)
-            return LinearizabilityResult.Ok(_spec.Name);
+            return (LinearizabilityResult.Ok(_spec.Name), 0, 0);
         var n = completed.Length;
 
-        // Build precedence constraints: i must come before j if completed[i] returns before completed[j] starts.
-        var mustPrecede = new List<(int before, int after)>();
+        // Index outgoing real-time constraints once. The count of unmet
+        // predecessors is updated and restored as the search places each call.
+        var successors = Enumerable.Range(0, n).Select(_ => new List<int>()).ToArray();
+        var remaining = new int[n];
         for (var i = 0; i < n; i++)
             for (var j = 0; j < n; j++)
             {
@@ -42,15 +47,20 @@ public sealed class LinearizabilityChecker<TState>
                 var a = completed[i];
                 var b = completed[j];
                 if (a.ReturnTime is SimTime ra && ra < b.CallTime)
-                    mustPrecede.Add((i, j));
+                {
+                    successors[i].Add(j);
+                    remaining[j]++;
+                }
             }
 
         var perm = new int[n];
         var used = new bool[n];
-        var ok = Search(completed, mustPrecede, perm, used, 0, _spec.InitialState, out var witness);
-        return ok
+        long checks = 0, updates = 0;
+        var ok = Search(completed, successors, remaining, perm, used, 0, _spec.InitialState, ref checks, ref updates, out var witness);
+        var result = ok
             ? LinearizabilityResult.Ok(_spec.Name, witness)
             : LinearizabilityResult.Fail(_spec.Name, "No linearization exists for this history.");
+        return (result, checks, updates);
     }
 
     private static bool ResultsMatch(object? actual, object? expected)
@@ -70,11 +80,14 @@ public sealed class LinearizabilityChecker<TState>
 
     private bool Search(
         HistoryInvocation[] completed,
-        List<(int before, int after)> precedence,
+        List<int>[] successors,
+        int[] remaining,
         int[] perm,
         bool[] used,
         int depth,
         TState state,
+        ref long checks,
+        ref long updates,
         out List<long>? witness)
     {
         if (depth == completed.Length)
@@ -87,8 +100,9 @@ public sealed class LinearizabilityChecker<TState>
         {
             if (used[i]) continue;
 
-            // Check precedence: all predecessors of i must already be placed.
-            if (precedence.Any(p => p.after == i && !used[p.before]))
+            // One exact count query replaces repeated global constraint scans.
+            checks++;
+            if (remaining[i] != 0)
                 continue;
 
             if (!_spec.TryApply(state, completed[i], out var next, out var specResult))
@@ -98,8 +112,18 @@ public sealed class LinearizabilityChecker<TState>
 
             used[i] = true;
             perm[depth] = i;
-            if (Search(completed, precedence, perm, used, depth + 1, next, out witness))
+            foreach (var successor in successors[i])
+            {
+                remaining[successor]--;
+                updates++;
+            }
+            if (Search(completed, successors, remaining, perm, used, depth + 1, next, ref checks, ref updates, out witness))
                 return true;
+            foreach (var successor in successors[i])
+            {
+                remaining[successor]++;
+                updates++;
+            }
             used[i] = false;
         }
 

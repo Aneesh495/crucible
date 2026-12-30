@@ -156,6 +156,70 @@ public class CheckingTests
         Assert.Equal(int.MaxValue, Assert.Single(next));
     }
 
+
+    [Fact]
+    public void Indexed_precedence_matches_literal_finite_orders()
+    {
+        int[][] orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+        var checker = new LinearizabilityChecker<int?>(new RegisterSpec());
+        for (var mask = 0; mask < 64; mask++)
+        {
+            var calls = new HistoryInvocation[3];
+            for (var i = 0; i < 3; i++)
+            {
+                var call = (mask >> (i * 2)) & 3;
+                var isWrite = i != 1;
+                calls[i] = new HistoryInvocation
+                {
+                    Id = i + 1,
+                    Method = isWrite ? "write" : "read",
+                    Argument = isWrite ? i + 1 : null,
+                    CallTime = SimTime.FromMilliseconds(call),
+                    ReturnTime = SimTime.FromMilliseconds(call + 1),
+                    HasResult = true,
+                    Result = isWrite ? (object)true : (mask % 3 == 0 ? null : mask % 3 == 1 ? 1 : 3)
+                };
+            }
+            var valid = orders.Any(order =>
+            {
+                int? state = null;
+                for (var i = 0; i < order.Length; i++)
+                {
+                    var current = calls[order[i]];
+                    for (var j = i + 1; j < order.Length; j++)
+                        if (calls[order[j]].ReturnTime!.Value < current.CallTime)
+                            return false;
+                    if (current.Method == "write")
+                        state = (int)current.Argument!;
+                    else if (!Equals(current.Result, state))
+                        return false;
+                }
+                return true;
+            });
+            var answer = checker.CheckWithWork(new HistorySnapshot(calls));
+            Assert.Equal(valid, answer.Result.IsLinearizable);
+        }
+    }
+
+    [Fact]
+    public void Long_sequential_history_checks_only_the_current_dependency_count()
+    {
+        var history = new ExecutionHistory();
+        var expected = new List<long>();
+        for (var i = 0; i < 64; i++)
+        {
+            var id = history.Begin(0, "write", i, SimTime.FromMilliseconds(2 * i));
+            history.Complete(id, true, SimTime.FromMilliseconds(2 * i + 1));
+            expected.Add(id);
+        }
+        var checker = new LinearizabilityChecker<int?>(new RegisterSpec());
+        var work = checker.CheckWithWork(history.Snapshot());
+        Assert.True(work.Result.IsLinearizable);
+        Assert.Equal(expected.ToArray(), work.Result.WitnessOrder!.ToArray());
+        Assert.Equal(64L, work.CandidateChecks);
+        Assert.Equal(2016L, work.EdgeUpdates);
+    }
+
     private sealed class ConstantResultSpec(object? expected) : ISequentialSpec<int>
     {
         public string Name => "constant";
