@@ -81,13 +81,45 @@ public class CheckingTests
     }
 
     [Fact]
-    public void Pending_only_history_is_not_a_completed_linearization()
+    public void Pending_only_history_may_be_dropped()
     {
         var history = new ExecutionHistory();
         history.Begin(0, "read", null, SimTime.Zero);
         var checker = new LinearizabilityChecker<int?>(new RegisterSpec());
-        Assert.False(checker.Check(history.Snapshot()).IsLinearizable);
+        Assert.True(checker.Check(history.Snapshot()).IsLinearizable);
+        Assert.Empty(checker.Check(history.Snapshot()).WitnessOrder!);
         Assert.True(checker.Check(new ExecutionHistory().Snapshot()).IsLinearizable);
+    }
+
+    [Fact]
+    public void Pending_write_can_explain_a_completed_read()
+    {
+        var history = new ExecutionHistory();
+        var w = history.Begin(0, "write", 42, SimTime.Zero);
+        var r = history.Begin(1, "read", null, SimTime.FromMilliseconds(1));
+        history.Complete(r, 42, SimTime.FromMilliseconds(2));
+        var result = new LinearizabilityChecker<int?>(new RegisterSpec()).Check(history.Snapshot());
+        Assert.True(result.IsLinearizable);
+        Assert.Equal(new[] { w, r }, result.WitnessOrder!.ToArray());
+    }
+
+    [Fact]
+    public void Pending_operation_may_be_omitted_but_cannot_move_before_its_call()
+    {
+        var history = new ExecutionHistory();
+        var r = history.Begin(0, "read", null, SimTime.Zero);
+        history.Complete(r, 42, SimTime.FromMilliseconds(1));
+        history.Begin(1, "write", 42, SimTime.FromMilliseconds(2));
+        var checker = new LinearizabilityChecker<int?>(new RegisterSpec());
+        Assert.False(checker.Check(history.Snapshot()).IsLinearizable);
+
+        var other = new ExecutionHistory();
+        other.Begin(0, "unrecognized", null, SimTime.Zero);
+        var read = other.Begin(1, "read", null, SimTime.Zero);
+        other.Complete(read, null, SimTime.FromMilliseconds(1));
+        var result = checker.Check(other.Snapshot());
+        Assert.True(result.IsLinearizable);
+        Assert.Equal(new[] { read }, result.WitnessOrder!.ToArray());
     }
 
     [Fact]
