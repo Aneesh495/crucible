@@ -1,15 +1,35 @@
 namespace Crucible.Checking;
 
 using Crucible.Abstractions;
+using System.Numerics;
+
+/// <summary>Optional exact, stable semantic equality for failed-prefix caching.</summary>
+public interface ISequentialMemoizationSpec<TState> : ISequentialSpec<TState>
+{
+    // States used for equality and hashing must remain unchanged after they
+    // are returned. Equivalent states must give identical future transitions.
+    IEqualityComparer<TState> StateComparer { get; }
+}
 
 /// <summary>
 /// Wing–Gong linearizability checker for finite histories.
-/// Searches for a total order of completed invocations consistent with the sequential spec
-/// and real-time precedence (if A returns before B begins, A must precede B in the order).
+/// Searches completed invocations under sequential semantics and real-time precedence.
 /// </summary>
 public sealed class LinearizabilityChecker<TState>
 {
     private readonly ISequentialSpec<TState> _spec;
+    private const int MaxFailedPrefixes = 100_000;
+
+    private readonly record struct Prefix(BigInteger Placed, TState State);
+
+    private sealed class PrefixComparer(IEqualityComparer<TState> stateComparer) : IEqualityComparer<Prefix>
+    {
+        public bool Equals(Prefix x, Prefix y) =>
+            x.Placed == y.Placed && stateComparer.Equals(x.State, y.State);
+
+        public int GetHashCode(Prefix obj) => HashCode.Combine(obj.Placed,
+            obj.State is null ? 0 : stateComparer.GetHashCode(obj.State!));
+    }
 
     public LinearizabilityChecker(ISequentialSpec<TState> spec) => _spec = spec;
 
@@ -56,7 +76,12 @@ public sealed class LinearizabilityChecker<TState>
         var perm = new int[n];
         var used = new bool[n];
         long checks = 0, updates = 0;
-        var ok = Search(completed, successors, remaining, perm, used, 0, _spec.InitialState, ref checks, ref updates, out var witness);
+        // Unknown specifications keep the literal search: neither default object
+        // identity nor an arbitrary hash is a proof of semantic equivalence.
+        HashSet<Prefix>? failed = _spec is ISequentialMemoizationSpec<TState> memo
+            ? new HashSet<Prefix>(new PrefixComparer(memo.StateComparer)) : null;
+        var ok = Search(completed, successors, remaining, perm, used, 0, _spec.InitialState,
+            BigInteger.Zero, failed, ref checks, ref updates, out var witness);
         var result = ok
             ? LinearizabilityResult.Ok(_spec.Name, witness)
             : LinearizabilityResult.Fail(_spec.Name, "No linearization exists for this history.");
@@ -86,6 +111,8 @@ public sealed class LinearizabilityChecker<TState>
         bool[] used,
         int depth,
         TState state,
+        BigInteger placed,
+        HashSet<Prefix>? failed,
         ref long checks,
         ref long updates,
         out List<long>? witness)
@@ -94,6 +121,13 @@ public sealed class LinearizabilityChecker<TState>
         {
             witness = perm.Select(i => completed[i].Id).ToList();
             return true;
+        }
+
+        var prefix = new Prefix(placed, state);
+        if (failed?.Contains(prefix) == true)
+        {
+            witness = null;
+            return false;
         }
 
         for (var i = 0; i < completed.Length; i++)
@@ -117,7 +151,9 @@ public sealed class LinearizabilityChecker<TState>
                 remaining[successor]--;
                 updates++;
             }
-            if (Search(completed, successors, remaining, perm, used, depth + 1, next, ref checks, ref updates, out witness))
+            var nextPlaced = failed is null ? placed : placed | (BigInteger.One << i);
+            if (Search(completed, successors, remaining, perm, used, depth + 1, next,
+                nextPlaced, failed, ref checks, ref updates, out witness))
                 return true;
             foreach (var successor in successors[i])
             {
@@ -127,6 +163,12 @@ public sealed class LinearizabilityChecker<TState>
             used[i] = false;
         }
 
+        // A failed prefix has explored every legal remaining branch. Its
+        // precedence counts are determined by the placed set, so equivalent
+        // sequential state and the same set imply the same failed subproblem.
+        // The bound only limits memory; stopping insertion cannot change results.
+        if (failed is not null && failed.Count < MaxFailedPrefixes)
+            failed.Add(prefix);
         witness = null;
         return false;
     }
