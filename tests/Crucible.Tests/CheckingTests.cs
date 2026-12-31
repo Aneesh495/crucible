@@ -290,8 +290,12 @@ public class CheckingTests
         static HistoryInvocation Invocation(long id, string method, object? argument, object? result, int call)
             => new()
             {
-                Id = id, Method = method, Argument = argument, Result = result,
-                HasResult = true, CallTime = SimTime.FromMilliseconds(call),
+                Id = id,
+                Method = method,
+                Argument = argument,
+                Result = result,
+                HasResult = true,
+                CallTime = SimTime.FromMilliseconds(call),
                 ReturnTime = SimTime.FromMilliseconds(call + 1)
             };
 
