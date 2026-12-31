@@ -220,6 +220,51 @@ public class CheckingTests
         Assert.Equal(2016L, work.EdgeUpdates);
     }
 
+    [Fact]
+    public void Dead_equivalent_prefixes_do_not_repeat_factorial_work()
+    {
+        var history = new ExecutionHistory();
+        // All eight writes overlap. Every completed order reaches the same
+        // register state, but the subsequent read demands an impossible value.
+        for (var i = 0; i < 8; i++)
+        {
+            var id = history.Begin(i, "write", 17, SimTime.Zero);
+            history.Complete(id, true, SimTime.FromMilliseconds(1));
+        }
+        var read = history.Begin(8, "read", null, SimTime.FromMilliseconds(2));
+        history.Complete(read, 99, SimTime.FromMilliseconds(3));
+        var snapshot = history.Snapshot();
+        var literal = new LinearizabilityChecker<int?>(new LiteralRegisterSpec()).CheckWithWork(snapshot);
+        var optimized = new LinearizabilityChecker<int?>(new RegisterSpec()).CheckWithWork(snapshot);
+        Assert.False(literal.Result.IsLinearizable);
+        Assert.False(optimized.Result.IsLinearizable);
+        Assert.Equal(219201L, literal.CandidateChecks);
+        Assert.Equal(1280L, optimized.CandidateChecks);
+    }
+
+    [Fact]
+    public void Equal_placed_sets_with_distinct_states_are_not_pruned()
+    {
+        var history = new ExecutionHistory();
+        var a = history.Begin(0, "write", 1, SimTime.Zero);
+        var b = history.Begin(1, "write", 2, SimTime.Zero);
+        history.Complete(a, true, SimTime.FromMilliseconds(1));
+        history.Complete(b, true, SimTime.FromMilliseconds(1));
+        var r = history.Begin(2, "read", null, SimTime.FromMilliseconds(2));
+        history.Complete(r, 1, SimTime.FromMilliseconds(3));
+        var checker = new LinearizabilityChecker<int?>(new RegisterSpec());
+        Assert.Equal(new[] { b, a, r }, checker.Check(history.Snapshot()).WitnessOrder!.ToArray());
+    }
+
+    private sealed class LiteralRegisterSpec : ISequentialSpec<int?>
+    {
+        private readonly RegisterSpec _spec = new();
+        public string Name => _spec.Name;
+        public int? InitialState => _spec.InitialState;
+        public bool TryApply(int? state, HistoryInvocation invocation, out int? next, out object? result)
+            => _spec.TryApply(state, invocation, out next, out result);
+    }
+
     private sealed class ConstantResultSpec(object? expected) : ISequentialSpec<int>
     {
         public string Name => "constant";
