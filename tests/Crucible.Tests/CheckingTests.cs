@@ -123,6 +123,80 @@ public class CheckingTests
     }
 
     [Fact]
+    public void Pending_extensions_match_literal_subsets_and_permutations()
+    {
+        int[][] orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+        var checker = new LinearizabilityChecker<int?>(new RegisterSpec());
+        for (var timing = 0; timing < 64; timing++)
+        {
+            for (var required = 0; required < 8; required++)
+            {
+                for (var observation = 0; observation < 3; observation++)
+                {
+                    var calls = new HistoryInvocation[3];
+                    for (var i = 0; i < 3; i++)
+                    {
+                        var call = (timing >> (2 * i)) & 3;
+                        var completed = (required & (1 << i)) != 0;
+                        var isWrite = i != 1;
+                        calls[i] = new HistoryInvocation
+                        {
+                            Id = i + 1,
+                            Method = isWrite ? "write" : "read",
+                            Argument = isWrite ? i + 1 : null,
+                            CallTime = SimTime.FromMilliseconds(call),
+                            ReturnTime = completed ? SimTime.FromMilliseconds(call + 1) : null,
+                            HasResult = completed,
+                            Result = completed ? (isWrite ? (object)true : observation == 0 ? null : observation == 1 ? 1 : 3) : null
+                        };
+                    }
+
+                    var expected = false;
+                    for (var selected = 0; selected < 8 && !expected; selected++)
+                    {
+                        if ((selected & required) != required)
+                            continue;
+                        foreach (var full in orders)
+                        {
+                            var order = full.Where(k => (selected & (1 << k)) != 0).ToArray();
+                            int? state = null;
+                            var valid = true;
+                            for (var p = 0; p < order.Length && valid; p++)
+                            {
+                                var current = calls[order[p]];
+                                for (var q = p + 1; q < order.Length; q++)
+                                {
+                                    if (calls[order[q]].ReturnTime is SimTime returned && returned < current.CallTime)
+                                        valid = false;
+                                }
+                                if (current.Method == "write")
+                                    state = (int)current.Argument!;
+                                else if (current.HasResult && !Equals(current.Result, state))
+                                    valid = false;
+                            }
+                            if (valid)
+                            {
+                                expected = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    var actual = checker.Check(new HistorySnapshot(calls));
+                    Assert.Equal(expected, actual.IsLinearizable);
+                    if (expected)
+                    {
+                        var witness = actual.WitnessOrder!;
+                        Assert.Equal(witness.Count, witness.Distinct().Count());
+                        foreach (var call in calls.Where(c => c.HasResult))
+                            Assert.Contains(call.Id, witness);
+                    }
+                }
+            }
+        }
+    }
+
+    [Fact]
     public void Completion_is_single_and_never_precedes_invocation()
     {
         var history = new ExecutionHistory();
