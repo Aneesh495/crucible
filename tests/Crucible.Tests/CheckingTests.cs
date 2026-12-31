@@ -234,7 +234,7 @@ public class CheckingTests
         var read = history.Begin(8, "read", null, SimTime.FromMilliseconds(2));
         history.Complete(read, 99, SimTime.FromMilliseconds(3));
         var snapshot = history.Snapshot();
-        var literal = new LinearizabilityChecker<int?>(new LiteralRegisterSpec()).CheckWithWork(snapshot);
+        var literal = new LinearizabilityChecker<int?>(new LiteralSpec<int?>(new RegisterSpec())).CheckWithWork(snapshot);
         var optimized = new LinearizabilityChecker<int?>(new RegisterSpec()).CheckWithWork(snapshot);
         Assert.False(literal.Result.IsLinearizable);
         Assert.False(optimized.Result.IsLinearizable);
@@ -256,13 +256,60 @@ public class CheckingTests
         Assert.Equal(new[] { b, a, r }, checker.Check(history.Snapshot()).WitnessOrder!.ToArray());
     }
 
-    private sealed class LiteralRegisterSpec : ISequentialSpec<int?>
+    [Fact]
+    public void Built_in_memo_keys_match_literal_search_on_small_histories()
     {
-        private readonly RegisterSpec _spec = new();
-        public string Name => _spec.Name;
-        public int? InitialState => _spec.InitialState;
-        public bool TryApply(int? state, HistoryInvocation invocation, out int? next, out object? result)
-            => _spec.TryApply(state, invocation, out next, out result);
+        for (var seed = 0; seed < 64; seed++)
+        {
+            // Independent call/return timing, operation arguments and observations.
+            var first = seed & 1;
+            var second = (seed >> 1) & 1;
+            int? observed = ((seed >> 2) % 3) switch { 0 => null, 1 => 0, _ => 1 };
+            var calls = new[] { seed & 3, (seed >> 2) & 3, (seed >> 4) & 3 };
+            HistorySnapshot Make(string insert, string read, object a, object b, object? result)
+            {
+                return new HistorySnapshot(new[]
+                {
+                    Invocation(1, insert, a, true, calls[0]),
+                    Invocation(2, insert, b, true, calls[1]),
+                    Invocation(3, read, null, result, calls[2])
+                });
+            }
+            Compare(new RegisterSpec(), Make("write", "read", first, second, observed));
+            Compare(new QueueSpec(), Make("enqueue", "dequeue", first, second, observed));
+            Compare(new StackSpec(), Make("push", "pop", (long)first, (long)second, observed));
+            var set = new HistorySnapshot(new[]
+            {
+                Invocation(1, "add", first.ToString(), true, calls[0]),
+                Invocation(2, "add", second.ToString(), (seed & 8) != 0, calls[1]),
+                Invocation(3, "contains", first.ToString(), (seed & 16) != 0, calls[2])
+            });
+            Compare(new SetSpec(), set);
+        }
+
+        static HistoryInvocation Invocation(long id, string method, object? argument, object? result, int call)
+            => new()
+            {
+                Id = id, Method = method, Argument = argument, Result = result,
+                HasResult = true, CallTime = SimTime.FromMilliseconds(call),
+                ReturnTime = SimTime.FromMilliseconds(call + 1)
+            };
+
+        static void Compare<TState>(ISequentialSpec<TState> spec, HistorySnapshot snapshot)
+        {
+            var literal = new LinearizabilityChecker<TState>(new LiteralSpec<TState>(spec)).Check(snapshot);
+            var memoized = new LinearizabilityChecker<TState>(spec).Check(snapshot);
+            Assert.Equal(literal.IsLinearizable, memoized.IsLinearizable);
+            Assert.Equal(literal.WitnessOrder?.ToArray(), memoized.WitnessOrder?.ToArray());
+        }
+    }
+
+    private sealed class LiteralSpec<TState>(ISequentialSpec<TState> spec) : ISequentialSpec<TState>
+    {
+        public string Name => spec.Name;
+        public TState InitialState => spec.InitialState;
+        public bool TryApply(TState state, HistoryInvocation invocation, out TState next, out object? result)
+            => spec.TryApply(state, invocation, out next, out result);
     }
 
     private sealed class ConstantResultSpec(object? expected) : ISequentialSpec<int>

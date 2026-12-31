@@ -2,9 +2,10 @@ namespace Crucible.Checking;
 
 using Crucible.Abstractions;
 
-public sealed class RegisterSpec : ISequentialSpec<int?>
+public sealed class RegisterSpec : ISequentialMemoizationSpec<int?>
 {
     public string Name => "register";
+    public IEqualityComparer<int?> StateComparer => EqualityComparer<int?>.Default;
 
     public int? InitialState => null;
 
@@ -49,9 +50,10 @@ public sealed class RegisterSpec : ISequentialSpec<int?>
     }
 }
 
-public sealed class StackSpec : ISequentialSpec<List<long>>
+public sealed class StackSpec : ISequentialMemoizationSpec<List<long>>
 {
     public string Name => "stack";
+    public IEqualityComparer<List<long>> StateComparer => OrderedListComparer<long>.Instance;
 
     public List<long> InitialState => new();
 
@@ -93,9 +95,10 @@ public sealed class StackSpec : ISequentialSpec<List<long>>
     }
 }
 
-public sealed class QueueSpec : ISequentialSpec<List<int>>
+public sealed class QueueSpec : ISequentialMemoizationSpec<List<int>>
 {
     public string Name => "queue";
+    public IEqualityComparer<List<int>> StateComparer => OrderedListComparer<int>.Instance;
 
     public List<int> InitialState => new();
 
@@ -134,9 +137,10 @@ public sealed class QueueSpec : ISequentialSpec<List<int>>
     }
 }
 
-public sealed class SetSpec : ISequentialSpec<HashSet<string>>
+public sealed class SetSpec : ISequentialMemoizationSpec<HashSet<string>>
 {
     public string Name => "set";
+    public IEqualityComparer<HashSet<string>> StateComparer { get; } = HashSet<string>.CreateSetComparer();
 
     public HashSet<string> InitialState => new(StringComparer.Ordinal);
 
@@ -168,5 +172,22 @@ public sealed class SetSpec : ISequentialSpec<HashSet<string>>
                 next = state;
                 return false;
         }
+    }
+}
+
+// Built-in list specifications return fresh state for each transition and do
+// not mutate an earlier state. Ordered equality is essential for FIFO/LIFO.
+internal sealed class OrderedListComparer<T> : IEqualityComparer<List<T>>
+{
+    public static OrderedListComparer<T> Instance { get; } = new();
+    public bool Equals(List<T>? x, List<T>? y) => ReferenceEquals(x, y)
+        || (x is not null && y is not null && x.SequenceEqual(y));
+
+    public int GetHashCode(List<T> obj)
+    {
+        var hash = new HashCode();
+        hash.Add(obj.Count);
+        foreach (var item in obj) hash.Add(item);
+        return hash.ToHashCode();
     }
 }
