@@ -13,7 +13,7 @@ public interface ISequentialMemoizationSpec<TState> : ISequentialSpec<TState>
 
 /// <summary>
 /// Wing–Gong linearizability checker for finite histories.
-/// Searches completed invocations under sequential semantics and real-time precedence.
+/// Searches completed operations and any admissible completion of pending calls.
 /// </summary>
 public sealed class LinearizabilityChecker<TState>
 {
@@ -43,18 +43,11 @@ public sealed class LinearizabilityChecker<TState>
             || invocations.Any(i => i.HasResult != i.ReturnTime.HasValue
                 || (i.ReturnTime is SimTime returned && returned < i.CallTime)))
             return (LinearizabilityResult.Fail(_spec.Name, "Malformed history identity or timing."), 0, 0);
-        var completed = history.Completed.OrderBy(i => i.Id).ToArray();
-        var pending = history.Pending.ToArray();
-        if (pending.Length > 0)
-        {
-            return (LinearizabilityResult.Fail(
-                _spec.Name,
-                $"{pending.Length} invocation(s) still pending."), 0, 0);
-        }
-
-        if (completed.Length == 0)
-            return (LinearizabilityResult.Ok(_spec.Name), 0, 0);
-        var n = completed.Length;
+        var calls = invocations.OrderBy(i => i.Id).ToArray();
+        var required = calls.Count(i => i.HasResult);
+        if (required == 0)
+            return (LinearizabilityResult.Ok(_spec.Name, Array.Empty<long>()), 0, 0);
+        var n = calls.Length;
 
         // Index outgoing real-time constraints once. The count of unmet
         // predecessors is updated and restored as the search places each call.
@@ -64,8 +57,8 @@ public sealed class LinearizabilityChecker<TState>
             for (var j = 0; j < n; j++)
             {
                 if (i == j) continue;
-                var a = completed[i];
-                var b = completed[j];
+                var a = calls[i];
+                var b = calls[j];
                 if (a.ReturnTime is SimTime ra && ra < b.CallTime)
                 {
                     successors[i].Add(j);
@@ -80,7 +73,7 @@ public sealed class LinearizabilityChecker<TState>
         // identity nor an arbitrary hash is a proof of semantic equivalence.
         HashSet<Prefix>? failed = _spec is ISequentialMemoizationSpec<TState> memo
             ? new HashSet<Prefix>(new PrefixComparer(memo.StateComparer)) : null;
-        var ok = Search(completed, successors, remaining, perm, used, 0, _spec.InitialState,
+        var ok = Search(calls, successors, remaining, perm, used, 0, required, _spec.InitialState,
             BigInteger.Zero, failed, ref checks, ref updates, out var witness);
         var result = ok
             ? LinearizabilityResult.Ok(_spec.Name, witness)
@@ -104,12 +97,13 @@ public sealed class LinearizabilityChecker<TState>
     }
 
     private bool Search(
-        HistoryInvocation[] completed,
+        HistoryInvocation[] calls,
         List<int>[] successors,
         int[] remaining,
         int[] perm,
         bool[] used,
         int depth,
+        int required,
         TState state,
         BigInteger placed,
         HashSet<Prefix>? failed,
@@ -117,9 +111,10 @@ public sealed class LinearizabilityChecker<TState>
         ref long updates,
         out List<long>? witness)
     {
-        if (depth == completed.Length)
+        if (required == 0)
         {
-            witness = perm.Select(i => completed[i].Id).ToList();
+            // Any remaining pending calls may be omitted from the history.
+            witness = perm.Take(depth).Select(i => calls[i].Id).ToList();
             return true;
         }
 
@@ -130,7 +125,7 @@ public sealed class LinearizabilityChecker<TState>
             return false;
         }
 
-        for (var i = 0; i < completed.Length; i++)
+        for (var i = 0; i < calls.Length; i++)
         {
             if (used[i]) continue;
 
@@ -139,9 +134,10 @@ public sealed class LinearizabilityChecker<TState>
             if (remaining[i] != 0)
                 continue;
 
-            if (!_spec.TryApply(state, completed[i], out var next, out var specResult))
+            if (!_spec.TryApply(state, calls[i], out var next, out var specResult))
                 continue;
-            if (!ResultsMatch(completed[i].Result, specResult))
+            // A pending call has no observed result to constrain its hypothetical completion.
+            if (calls[i].HasResult && !ResultsMatch(calls[i].Result, specResult))
                 continue;
 
             used[i] = true;
@@ -152,7 +148,8 @@ public sealed class LinearizabilityChecker<TState>
                 updates++;
             }
             var nextPlaced = failed is null ? placed : placed | (BigInteger.One << i);
-            if (Search(completed, successors, remaining, perm, used, depth + 1, next,
+            if (Search(calls, successors, remaining, perm, used, depth + 1,
+                required - (calls[i].HasResult ? 1 : 0), next,
                 nextPlaced, failed, ref checks, ref updates, out witness))
                 return true;
             foreach (var successor in successors[i])
