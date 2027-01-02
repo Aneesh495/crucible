@@ -34,7 +34,7 @@ flowchart TB
 - **Strict schedule replay** — Versioned schedule trace serialization (`.schedule.json`) that strictly validates transition keys, candidate counts, and chosen indices without silent clamping.
 - **Fault injection** — Process crash/restart with durable state reload, asymmetric/symmetric network partitions, partition healing, targeted message drops, message delays, and clock skew.
 - **Distributed protocols** — Raft (leader election, term safety, quorum commit before client ack, log conflict backtracking, and state machine persistence), simplified Multi-Paxos, Two-Phase Commit, gossip membership, and state-based CRDTs (OR-Set, LWW-Register, RGA).
-- **Linearizability checking** — Wing–Gong linearizability verification over finite execution histories for registers, Treiber stack, and Michael–Scott queue specifications. Pending calls may be omitted or included as admissible hypothetical completions; a witness can therefore include a pending invocation. Safety verification does not establish that all calls completed. Run classifications separately report progress.
+- **Linearizability checking** — Wing–Gong linearizability verification over finite execution histories for registers, Treiber stack, and Michael–Scott queue specifications. Pending calls may be omitted or included as admissible hypothetical completions; a witness can therefore include a pending invocation. Safety verification does not establish that all calls completed. Run classifications separately report progress. [Algorithm and proof notes](docs/linearizability.md) explain the order relation, memoization and strict-sequential fast path.
 
 ## Exploration strategies
 
