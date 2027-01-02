@@ -9,9 +9,10 @@ public sealed class ExecutionHistory
     private readonly List<HistoryInvocation> _invocations = new();
     private readonly object _gate = new();
 
+    /// <summary>Detached copy of the recorded invocation metadata.</summary>
     public IReadOnlyList<HistoryInvocation> Invocations
     {
-        get { lock (_gate) return _invocations.ToArray(); }
+        get { lock (_gate) return _invocations.Select(Clone).ToArray(); }
     }
 
     public long Begin(int processId, string method, object? argument, SimTime callTime)

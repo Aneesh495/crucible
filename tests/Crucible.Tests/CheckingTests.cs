@@ -414,6 +414,34 @@ public class CheckingTests
         }
     }
 
+    [Fact]
+    public void Recorder_invocations_are_detached_from_authoritative_history()
+    {
+        var history = new ExecutionHistory();
+        var w = history.Begin(0, "write", 42, SimTime.Zero);
+        var exposed = Assert.Single(history.Invocations);
+        exposed.HasResult = true;
+        exposed.ReturnTime = SimTime.Zero;
+        exposed.Result = false;
+        Assert.False(Assert.Single(history.Snapshot().Invocations).HasResult);
+        history.Complete(w, true, SimTime.FromMilliseconds(1));
+
+        var read = history.Begin(1, "read", null, SimTime.FromMilliseconds(2));
+        history.Complete(read, 42, SimTime.FromMilliseconds(3));
+        var first = history.Invocations;
+        first[0].Result = false;
+        first[1].Result = 99;
+        first[1].ReturnTime = SimTime.Zero;
+        var second = history.Invocations;
+        Assert.Equal(true, second[0].Result);
+        Assert.Equal(42, second[1].Result);
+        Assert.Equal(SimTime.FromMilliseconds(3), second[1].ReturnTime);
+        Assert.NotSame(first[0], second[0]);
+        var result = new LinearizabilityChecker<int?>(new RegisterSpec()).Check(history.Snapshot());
+        Assert.True(result.IsLinearizable);
+        Assert.Equal(new[] { w, read }, result.WitnessOrder!.ToArray());
+    }
+
     private sealed class LiteralSpec<TState>(ISequentialSpec<TState> spec) : ISequentialSpec<TState>
     {
         public string Name => spec.Name;
