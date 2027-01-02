@@ -327,6 +327,47 @@ public class CheckingTests
     }
 
     [Fact]
+    public void Large_strict_history_uses_time_order_and_rejects_a_late_invalid_result()
+    {
+        const int count = 20000;
+        var calls = Enumerable.Range(0, count).Select(i => new HistoryInvocation
+        {
+            Id = count - i,
+            Method = i % 2 == 0 ? "write" : "read",
+            Argument = i % 2 == 0 ? i : null,
+            Result = i % 2 == 0 ? (object)true : i - 1,
+            HasResult = true,
+            CallTime = SimTime.FromMilliseconds(i * 2),
+            ReturnTime = SimTime.FromMilliseconds(i * 2 + 1)
+        }).Reverse().ToArray();
+        var checker = new LinearizabilityChecker<int?>(new RegisterSpec());
+        var good = checker.CheckWithWork(new HistorySnapshot(calls));
+        Assert.True(good.Result.IsLinearizable);
+        Assert.Equal(Enumerable.Range(1, count).Reverse().Select(i => (long)i).ToArray(),
+            good.Result.WitnessOrder!.ToArray());
+        Assert.Equal((long)count, good.CandidateChecks);
+        Assert.Equal(0L, good.EdgeUpdates);
+        calls[0].Result = -1;
+        var bad = checker.CheckWithWork(new HistorySnapshot(calls));
+        Assert.False(bad.Result.IsLinearizable);
+        Assert.Equal((long)count, bad.CandidateChecks);
+        Assert.Equal(0L, bad.EdgeUpdates);
+    }
+
+    [Fact]
+    public void Equal_interval_endpoints_must_not_force_an_order()
+    {
+        var history = new ExecutionHistory();
+        var read = history.Begin(1, "read", null, SimTime.Zero);
+        var write = history.Begin(0, "write", 42, SimTime.FromMilliseconds(1));
+        history.Complete(read, 42, SimTime.FromMilliseconds(1));
+        history.Complete(write, true, SimTime.FromMilliseconds(2));
+        var answer = new LinearizabilityChecker<int?>(new RegisterSpec()).Check(history.Snapshot());
+        Assert.True(answer.IsLinearizable);
+        Assert.Equal(new[] { write, read }, answer.WitnessOrder!.ToArray());
+    }
+
+    [Fact]
     public void Dead_equivalent_prefixes_do_not_repeat_factorial_work()
     {
         var history = new ExecutionHistory();
