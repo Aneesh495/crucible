@@ -49,6 +49,37 @@ public sealed class LinearizabilityChecker<TState>
             return (LinearizabilityResult.Ok(_spec.Name, Array.Empty<long>()), 0, 0);
         var n = calls.Length;
 
+        // For a completed history with strictly separated intervals, every
+        // pair is ordered by real time. The adjacent interval test proves the
+        // unique permutation without constructing its n(n-1)/2 edges.
+        if (required == n)
+        {
+            var ordered = calls.OrderBy(i => i.CallTime).ToArray();
+            var strict = true;
+            for (var i = 1; i < n; i++)
+                if (!(ordered[i - 1].ReturnTime!.Value < ordered[i].CallTime))
+                {
+                    strict = false;
+                    break;
+                }
+            if (strict)
+            {
+                var state = _spec.InitialState;
+                var order = new long[n];
+                for (var i = 0; i < n; i++)
+                {
+                    var call = ordered[i];
+                    if (!_spec.TryApply(state, call, out var next, out var specResult)
+                        || !ResultsMatch(call.Result, specResult))
+                        return (LinearizabilityResult.Fail(_spec.Name,
+                            "No linearization exists for this history."), i + 1L, 0);
+                    state = next;
+                    order[i] = call.Id;
+                }
+                return (LinearizabilityResult.Ok(_spec.Name, order), n, 0);
+            }
+        }
+
         // Index outgoing real-time constraints once. The count of unmet
         // predecessors is updated and restored as the search places each call.
         var successors = Enumerable.Range(0, n).Select(_ => new List<int>()).ToArray();
