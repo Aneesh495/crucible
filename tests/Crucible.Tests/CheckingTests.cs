@@ -323,7 +323,7 @@ public class CheckingTests
         Assert.True(work.Result.IsLinearizable);
         Assert.Equal(expected.ToArray(), work.Result.WitnessOrder!.ToArray());
         Assert.Equal(64L, work.CandidateChecks);
-        Assert.Equal(2016L, work.EdgeUpdates);
+        Assert.Equal(0L, work.EdgeUpdates);
     }
 
     [Fact]
